@@ -1,0 +1,9 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand: #6366f1;
+}
+
+.video-mirror {
+  transform: scaleX(-1);
+}
