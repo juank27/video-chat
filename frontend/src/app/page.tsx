@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+
+const DISPLAY_NAME_KEY = "displayName";
 
 // crypto.randomUUID() requires a secure context (HTTPS or localhost).
 // This fallback works on plain HTTP (e.g. local network IP).
@@ -18,8 +20,21 @@ function generateUUID(): string {
 export default function HomePage() {
   const router = useRouter();
   const [joinId, setJoinId] = useState("");
+  const [name, setName] = useState("");
+
+  // Prefill from localStorage after mount to avoid a hydration mismatch.
+  useEffect(() => {
+    setName(localStorage.getItem(DISPLAY_NAME_KEY) ?? "");
+  }, []);
+
+  function saveName() {
+    const trimmed = name.trim().slice(0, 40);
+    if (trimmed) localStorage.setItem(DISPLAY_NAME_KEY, trimmed);
+    else localStorage.removeItem(DISPLAY_NAME_KEY);
+  }
 
   function createRoom() {
+    saveName();
     const roomId = generateUUID();
     router.push(`/room/${roomId}`);
   }
@@ -28,6 +43,7 @@ export default function HomePage() {
     e.preventDefault();
     const id = joinId.trim();
     if (!id) return;
+    saveName();
     router.push(`/room/${id}`);
   }
 
@@ -37,6 +53,15 @@ export default function HomePage() {
         <h1 className="text-5xl font-bold tracking-tight mb-2">VideoChat</h1>
         <p className="text-gray-400 text-lg">Videollamadas P2P en tiempo real</p>
       </div>
+
+      <input
+        type="text"
+        maxLength={40}
+        placeholder="Tu nombre..."
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        className="w-full max-w-sm px-4 py-2.5 rounded-xl bg-gray-800 border border-gray-700 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+      />
 
       <button
         onClick={createRoom}

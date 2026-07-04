@@ -34,10 +34,22 @@ export interface ChatMessagePayload {
   displayName?: string;
 }
 
+export interface MediaStatePayload {
+  roomId: string;
+  isMuted: boolean;
+  // "No video is being sent" — true only when camera is off AND not screen sharing.
+  isCameraOff: boolean;
+}
+
 // ── Outbound payloads (server → client) ─────────────────────────────────────
 
+export interface PeerInfo {
+  socketId: string;
+  displayName?: string;
+}
+
 export interface ExistingPeersPayload {
-  peers: string[];
+  peers: PeerInfo[];
 }
 
 export interface UserJoinedPayload {
@@ -71,6 +83,12 @@ export interface RelayedChatMessagePayload {
   timestamp: number;
 }
 
+export interface RelayedMediaStatePayload {
+  socketId: string;
+  isMuted: boolean;
+  isCameraOff: boolean;
+}
+
 export interface RelayErrorPayload {
   event: "offer" | "answer" | "ice-candidate";
   targetSocketId: string;
@@ -89,6 +107,7 @@ export interface ClientToServerEvents {
   answer: (payload: AnswerPayload) => void;
   "ice-candidate": (payload: IceCandidatePayload) => void;
   "chat-message": (payload: ChatMessagePayload) => void;
+  "media-state": (payload: MediaStatePayload) => void;
   "leave-room": () => void;
 }
 
@@ -100,9 +119,12 @@ export interface ServerToClientEvents {
   answer: (payload: RelayedAnswerPayload) => void;
   "ice-candidate": (payload: RelayedIceCandidatePayload) => void;
   "chat-message": (payload: RelayedChatMessagePayload) => void;
+  "media-state": (payload: RelayedMediaStatePayload) => void;
   "relay-error": (payload: RelayErrorPayload) => void;
   error: (payload: SocketErrorPayload) => void;
 }
 
 export interface InterServerEvents {}
-export interface SocketData {}
+export interface SocketData {
+  displayName?: string;
+}

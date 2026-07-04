@@ -20,12 +20,23 @@ export function registerRoomHandlers(io: IO, socket: Sock, roomManager: RoomMana
       return;
     }
 
+    const name =
+      typeof displayName === "string" && displayName.trim()
+        ? displayName.trim().slice(0, 40)
+        : undefined;
+    socket.data.displayName = name;
+
     const existingPeers = roomManager.joinRoom(roomId, socket.id);
     socket.join(roomId);
 
-    socket.emit("existing-peers", { peers: existingPeers });
+    socket.emit("existing-peers", {
+      peers: existingPeers.map((socketId) => ({
+        socketId,
+        displayName: io.sockets.sockets.get(socketId)?.data.displayName,
+      })),
+    });
 
-    socket.to(roomId).emit("user-joined", { socketId: socket.id, displayName });
+    socket.to(roomId).emit("user-joined", { socketId: socket.id, displayName: name });
   });
 
   socket.on("leave-room", () => {

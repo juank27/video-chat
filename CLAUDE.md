@@ -57,6 +57,7 @@ NODE_ENV=development
 - **ICE buffering**: `pendingCandidates` ref acumula candidatos que llegan antes de `setRemoteDescription`; se drenan en `drainCandidates()` inmediatamente después de `setRemoteDescription`
 - **Screen share**: `replaceTrack` en todos los senders — sin renegociación SDP
 - **Camera toggle**: `track.stop()` al apagar (libera hardware / LED), `getUserMedia` nuevo al reactivar
+- **Estado inicial**: se entra a la sala con mic silenciado y cámara apagada — `init()` solo pide `getUserMedia({ audio: true })` (track deshabilitado); el video se adquiere on-demand en `toggleCamera`, así el LED no enciende hasta que el usuario lo pida
 
 ## Archivos clave del frontend
 
@@ -68,7 +69,7 @@ NODE_ENV=development
 | `src/components/VideoTile.tsx` | `<video>` siempre en DOM, visibilidad por CSS (`invisible`) |
 | `src/components/VideoGrid.tsx` | Grid CSS responsivo según cantidad de peers |
 | `src/components/Controls.tsx` | Barra de controles: mic, cam, pantalla, chat, salir |
-| `src/app/room/[roomId]/page.tsx` | Página de sala — usa `use(params)` de React 19 |
+| `src/app/room/[roomId]/page.tsx` | Página de sala — usa `use(params)` de React 19; pide el nombre (`localStorage.displayName`) antes de montar los hooks si no existe |
 
 ## Archivos clave del backend
 
@@ -79,6 +80,7 @@ NODE_ENV=development
 | `src/handlers/roomHandler.ts` | `join-room`, `leave-room`, `disconnect` |
 | `src/handlers/signalingHandler.ts` | Relay puro de `offer`, `answer`, `ice-candidate` |
 | `src/handlers/chatHandler.ts` | `chat-message` con validación de sala |
+| `src/handlers/mediaStateHandler.ts` | `media-state` (mic/cámara) con validación de sala |
 
 ## Convenciones importantes
 
@@ -93,14 +95,15 @@ NODE_ENV=development
 
 | Evento | Dirección | Payload |
 |--------|-----------|---------|
-| `join-room` | C → S | `{ roomId }` |
-| `existing-peers` | S → C | `{ peers: string[] }` |
-| `user-joined` | S → C (broadcast) | `{ socketId }` |
+| `join-room` | C → S | `{ roomId, displayName? }` — el server guarda el nombre en `socket.data` (trim + máx 40 chars) |
+| `existing-peers` | S → C | `{ peers: { socketId, displayName? }[] }` |
+| `user-joined` | S → C (broadcast) | `{ socketId, displayName? }` |
 | `user-left` | S → C (broadcast) | `{ socketId }` |
 | `offer` | C → S → C | envío: `{ targetSocketId, offer }` / recibo: `{ fromSocketId, offer }` |
 | `answer` | C → S → C | envío: `{ targetSocketId, answer }` / recibo: `{ fromSocketId, answer }` |
 | `ice-candidate` | C → S → C | envío: `{ targetSocketId, candidate }` / recibo: `{ fromSocketId, candidate }` |
-| `chat-message` | C → S → room | envío: `{ roomId, text }` / recibo: `{ fromSocketId, text, timestamp }` |
+| `chat-message` | C → S → room | envío: `{ roomId, text, displayName? }` / recibo: `{ fromSocketId, displayName?, text, timestamp }` |
+| `media-state` | C → S → room (sin el emisor) | envío: `{ roomId, isMuted, isCameraOff }` / recibo: `{ socketId, isMuted, isCameraOff }` — `isCameraOff` significa "no se envía video" (es `false` durante screen share aunque la cámara esté apagada). Se emite al entrar a la sala y se re-emite en `user-joined` para sincronizar a los recién llegados |
 
 ## Gotchas conocidos
 

@@ -7,6 +7,7 @@ interface VideoGridProps {
   peers: Peer[];
   localStream: MediaStream | null;
   localSocketId: string | null;
+  localDisplayName?: string;
   isMuted: boolean;
   isCameraOff: boolean;
   isSharingScreen: boolean;
@@ -28,6 +29,7 @@ export default function VideoGrid({
   peers,
   localStream,
   localSocketId,
+  localDisplayName,
   isMuted,
   isCameraOff,
   isSharingScreen,
@@ -40,6 +42,7 @@ export default function VideoGrid({
         <VideoTile
           stream={localStream}
           peerId={localSocketId ?? "local"}
+          label={localDisplayName}
           isLocal
           isMuted={isMuted}
           isCameraOff={isCameraOff}
@@ -52,6 +55,8 @@ export default function VideoGrid({
             stream={peer.stream}
             peerId={peer.peerId}
             label={peer.displayName}
+            isMuted={peer.isMuted}
+            isCameraOff={peer.isCameraOff}
           />
         </div>
       ))}

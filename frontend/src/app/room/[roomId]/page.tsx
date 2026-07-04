@@ -12,8 +12,74 @@ interface PageProps {
   params: Promise<{ roomId: string }>;
 }
 
+const DISPLAY_NAME_KEY = "displayName";
+
 export default function RoomPage({ params }: PageProps) {
   const { roomId } = use(params);
+  const [displayName, setDisplayName] = useState<string | null>(null);
+  // localStorage is read after mount to avoid an SSR/client hydration mismatch.
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    setDisplayName(localStorage.getItem(DISPLAY_NAME_KEY));
+    setReady(true);
+  }, []);
+
+  if (!ready) return <div className="h-screen bg-gray-950" />;
+
+  if (!displayName) {
+    return (
+      <NamePrompt
+        onSubmit={(name) => {
+          localStorage.setItem(DISPLAY_NAME_KEY, name);
+          setDisplayName(name);
+        }}
+      />
+    );
+  }
+
+  return <RoomView roomId={roomId} displayName={displayName} />;
+}
+
+function NamePrompt({ onSubmit }: { onSubmit: (name: string) => void }) {
+  const [name, setName] = useState("");
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    onSubmit(trimmed.slice(0, 40));
+  }
+
+  return (
+    <main className="min-h-screen flex flex-col items-center justify-center gap-6 bg-gray-950 text-white p-4">
+      <div className="text-center">
+        <h1 className="text-3xl font-bold tracking-tight mb-1">¿Cómo te llamas?</h1>
+        <p className="text-gray-400">Tu nombre se mostrará a los demás participantes</p>
+      </div>
+      <form onSubmit={handleSubmit} className="flex gap-2 w-full max-w-sm">
+        <input
+          type="text"
+          autoFocus
+          maxLength={40}
+          placeholder="Tu nombre..."
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className="flex-1 px-4 py-2.5 rounded-xl bg-gray-800 border border-gray-700 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        />
+        <button
+          type="submit"
+          disabled={!name.trim()}
+          className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl font-medium transition-colors"
+        >
+          Entrar
+        </button>
+      </form>
+    </main>
+  );
+}
+
+function RoomView({ roomId, displayName }: { roomId: string; displayName: string }) {
   const router = useRouter();
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -31,9 +97,9 @@ export default function RoomPage({ params }: PageProps) {
     startScreenShare,
     stopScreenShare,
     leaveRoom,
-  } = useWebRTC(roomId);
+  } = useWebRTC(roomId, displayName);
 
-  const { messages, sendMessage } = useChat(roomId, localSocketId);
+  const { messages, sendMessage } = useChat(roomId, localSocketId, displayName);
 
   useEffect(() => {
     if (messages.length > prevMsgCount.current && !isChatOpen) {
@@ -81,6 +147,7 @@ export default function RoomPage({ params }: PageProps) {
         peers={peers}
         localStream={localStream}
         localSocketId={localSocketId}
+        localDisplayName={displayName}
         isMuted={isMuted}
         isCameraOff={isCameraOff}
         isSharingScreen={isSharingScreen}

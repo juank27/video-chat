@@ -11,11 +11,13 @@ const RTC_CONFIG: RTCConfiguration = {
   ],
 };
 
-export function useWebRTC(roomId: string): WebRTCState {
+export function useWebRTC(roomId: string, displayName: string): WebRTCState {
   const [peers, setPeers] = useState<Peer[]>([]);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
-  const [isMuted, setIsMuted] = useState(false);
-  const [isCameraOff, setIsCameraOff] = useState(false);
+  // Join with mic muted and camera off — video hardware is only acquired when
+  // the user explicitly turns the camera on (keeps the camera LED off).
+  const [isMuted, setIsMuted] = useState(true);
+  const [isCameraOff, setIsCameraOff] = useState(true);
   const [isSharingScreen, setIsSharingScreen] = useState(false);
   const [localSocketId, setLocalSocketId] = useState<string | null>(null);
 
@@ -27,10 +29,24 @@ export function useWebRTC(roomId: string): WebRTCState {
   const screenStreamRef = useRef<MediaStream | null>(null);
   const pendingCandidates = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
 
-  const addPeer = useCallback((peerId: string) => {
+  // Broadcast current mic/video state to the room. isCameraOff means "no video
+  // is being sent" — false while screen sharing even if the camera is off.
+  const emitMediaState = useCallback(() => {
+    const audioTrack = localStreamRef.current?.getAudioTracks()[0];
+    const muted = audioTrack ? !audioTrack.enabled : false;
+    const videoOff =
+      !screenStreamRef.current && cameraTrackRef.current?.readyState !== "live";
+    socket.emit("media-state", { roomId, isMuted: muted, isCameraOff: videoOff });
+  }, [roomId]);
+
+  const addPeer = useCallback((peerId: string, peerDisplayName?: string) => {
     setPeers((prev) => {
       if (prev.some((p) => p.peerId === peerId)) return prev;
-      return [...prev, { peerId, stream: null, isMuted: false, isCameraOff: false }];
+      // Everyone joins muted with camera off; media-state events correct this live.
+      return [
+        ...prev,
+        { peerId, stream: null, displayName: peerDisplayName, isMuted: true, isCameraOff: true },
+      ];
     });
   }, []);
 
@@ -111,26 +127,32 @@ export function useWebRTC(roomId: string): WebRTCState {
     function onJoin() {
       console.log("[WebRTC] socket connected, joining room", roomId, "as", socket.id);
       setLocalSocketId(socket.id ?? null);
-      socket.emit("join-room", { roomId });
+      socket.emit("join-room", { roomId, displayName: displayName || undefined });
+      // Announce our initial muted/camera-off state to peers already in the room.
+      emitMediaState();
     }
 
-    async function handleExistingPeers(payload: { peers: string[] }) {
+    async function handleExistingPeers(payload: {
+      peers: { socketId: string; displayName?: string }[];
+    }) {
       console.log("[WebRTC] existing peers:", payload.peers);
-      for (const peerId of payload.peers) {
-        addPeer(peerId);
-        const pc = createPeerConnection(peerId);
+      for (const peer of payload.peers) {
+        addPeer(peer.socketId, peer.displayName);
+        const pc = createPeerConnection(peer.socketId);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
-        socket.emit("offer", { targetSocketId: peerId, offer });
+        socket.emit("offer", { targetSocketId: peer.socketId, offer });
       }
     }
 
-    function handleUserJoined(payload: { socketId: string }) {
+    function handleUserJoined(payload: { socketId: string; displayName?: string }) {
       console.log("[WebRTC] user joined:", payload.socketId);
-      addPeer(payload.socketId);
+      addPeer(payload.socketId, payload.displayName);
       if (!peerConnections.current.has(payload.socketId)) {
         createPeerConnection(payload.socketId);
       }
+      // Re-broadcast our state so the newcomer sees mic/camera badges correctly.
+      emitMediaState();
     }
 
     async function handleOffer(payload: { fromSocketId: string; offer: RTCSessionDescriptionInit }) {
@@ -167,6 +189,16 @@ export function useWebRTC(roomId: string): WebRTCState {
       }
     }
 
+    function handleMediaState(payload: { socketId: string; isMuted: boolean; isCameraOff: boolean }) {
+      setPeers((prev) =>
+        prev.map((p) =>
+          p.peerId === payload.socketId
+            ? { ...p, isMuted: payload.isMuted, isCameraOff: payload.isCameraOff }
+            : p,
+        ),
+      );
+    }
+
     function handleUserLeft(payload: { socketId: string }) {
       console.log("[WebRTC] user left:", payload.socketId);
       removePeer(payload.socketId);
@@ -185,22 +217,25 @@ export function useWebRTC(roomId: string): WebRTCState {
     socket.on("offer", handleOffer);
     socket.on("answer", handleAnswer);
     socket.on("ice-candidate", handleIceCandidate);
+    socket.on("media-state", handleMediaState);
     socket.on("user-left", handleUserLeft);
     socket.on("relay-error", handleRelayError);
     socket.on("error", handleServerError);
 
     async function init() {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: true,
-      });
+      // Audio only — the camera is acquired on demand in toggleCamera so its
+      // LED stays off until the user turns it on. Mic starts disabled (muted).
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (cancelled) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
 
+      stream.getAudioTracks().forEach((t) => {
+        t.enabled = false;
+      });
       localStreamRef.current = stream;
-      cameraTrackRef.current = stream.getVideoTracks()[0] ?? null;
+      cameraTrackRef.current = null;
       setLocalStream(stream);
 
       if (socket.connected) {
@@ -223,6 +258,7 @@ export function useWebRTC(roomId: string): WebRTCState {
       socket.off("offer", handleOffer);
       socket.off("answer", handleAnswer);
       socket.off("ice-candidate", handleIceCandidate);
+      socket.off("media-state", handleMediaState);
       socket.off("user-left", handleUserLeft);
       socket.off("relay-error", handleRelayError);
       socket.off("error", handleServerError);
@@ -236,14 +272,15 @@ export function useWebRTC(roomId: string): WebRTCState {
 
       socket.disconnect();
     };
-  }, [roomId, addPeer, removePeer, createPeerConnection, drainCandidates]);
+  }, [roomId, displayName, addPeer, removePeer, createPeerConnection, drainCandidates, emitMediaState]);
 
   const toggleMute = useCallback(() => {
     const track = localStreamRef.current?.getAudioTracks()[0];
     if (!track) return;
     track.enabled = !track.enabled;
     setIsMuted(!track.enabled);
-  }, []);
+    emitMediaState();
+  }, [emitMediaState]);
 
   const toggleCamera = useCallback(async () => {
     if (!isCameraOff) {
@@ -267,6 +304,7 @@ export function useWebRTC(roomId: string): WebRTCState {
       localStreamRef.current = noVideoStream;
       setLocalStream(noVideoStream);
       setIsCameraOff(true);
+      emitMediaState();
     } else {
       // ── Turn ON ──────────────────────────────────────────────────────────
       try {
@@ -286,11 +324,12 @@ export function useWebRTC(roomId: string): WebRTCState {
         }
 
         setIsCameraOff(false);
+        emitMediaState();
       } catch (err) {
         console.error("[Camera] failed to restart:", err);
       }
     }
-  }, [isCameraOff]);
+  }, [isCameraOff, emitMediaState]);
 
   const startScreenShare = useCallback(async () => {
     const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
@@ -302,9 +341,10 @@ export function useWebRTC(roomId: string): WebRTCState {
     }
 
     setIsSharingScreen(true);
+    emitMediaState();
     screenTrack.onended = () => stopScreenShare();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [emitMediaState]);
 
   const stopScreenShare = useCallback(() => {
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -318,7 +358,8 @@ export function useWebRTC(roomId: string): WebRTCState {
     }
 
     setIsSharingScreen(false);
-  }, []);
+    emitMediaState();
+  }, [emitMediaState]);
 
   const leaveRoom = useCallback(() => {
     localStreamRef.current?.getTracks().forEach((t) => t.stop());

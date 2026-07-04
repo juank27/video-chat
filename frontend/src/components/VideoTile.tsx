@@ -60,7 +60,7 @@ export default function VideoTile({
 
       {/* Label */}
       <div className="absolute bottom-2 left-2 bg-black/50 rounded px-2 py-0.5 text-xs text-white">
-        {isLocal ? "Tú" : (label ?? peerId.slice(0, 8))}
+        {isLocal ? (label ? `${label} (Tú)` : "Tú") : (label ?? peerId.slice(0, 8))}
       </div>
 
       {/* Status badges */}

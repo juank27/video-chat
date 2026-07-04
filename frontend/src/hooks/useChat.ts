@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { socket } from "@/lib/socket";
 import type { ChatMessage, ChatState } from "@/types";
 
-export function useChat(roomId: string, localSocketId: string | null): ChatState {
+export function useChat(roomId: string, localSocketId: string | null, displayName?: string): ChatState {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
 
   useEffect(() => {
@@ -33,9 +33,9 @@ export function useChat(roomId: string, localSocketId: string | null): ChatState
   const sendMessage = useCallback(
     (text: string) => {
       if (!text.trim()) return;
-      socket.emit("chat-message", { roomId, text: text.trim() });
+      socket.emit("chat-message", { roomId, text: text.trim(), displayName: displayName || undefined });
     },
-    [roomId],
+    [roomId, displayName],
   );
 
   return { messages, sendMessage };
