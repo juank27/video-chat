@@ -33,16 +33,12 @@ cd frontend && npm run dev:local
 PORT=3001
 FRONTEND_URL=https://192.168.1.14:3000
 NODE_ENV=development
-SSL_CERT_FILE=../certs/cert.pem
-SSL_KEY_FILE=../certs/key.pem
 ```
 
-**`frontend/.env.local`**
-```
-NEXT_PUBLIC_BACKEND_URL=https://192.168.1.14:3001
-```
-
-> Para desarrollo en `localhost` cambiar todas las URLs a `http://localhost:300x` y usar `npm run dev:local` en el frontend.
+> El backend corre siempre en HTTP plano: el browser nunca le habla directo. El frontend
+> termina TLS y Next.js proxea `/socket.io` → `http://localhost:3001` (rewrite en
+> `next.config.ts`), así el browser solo necesita confiar en el cert del frontend.
+> `frontend/.env.local` ya no es necesario (`NEXT_PUBLIC_BACKEND_URL` quedó sin uso).
 
 ## Stack tecnológico
 
@@ -51,7 +47,7 @@ NEXT_PUBLIC_BACKEND_URL=https://192.168.1.14:3001
 | Frontend | Next.js 15, React 19, TypeScript, Tailwind CSS 4 |
 | Backend | Node.js, Express 4, Socket.io 4, TypeScript |
 | Video | WebRTC vanilla (mesh P2P, sin SDK externo) |
-| Señalización | Socket.io (relay puro — el servidor nunca inspecciona SDP) |
+| Señalización | Socket.io (relay puro — el servidor nunca inspecciona SDP), same-origin vía rewrite de Next.js |
 | HTTPS local | mkcert — certs en `certs/` cubren `192.168.1.14 localhost 127.0.0.1` |
 
 ## Arquitectura WebRTC
@@ -66,7 +62,7 @@ NEXT_PUBLIC_BACKEND_URL=https://192.168.1.14:3001
 
 | Archivo | Responsabilidad |
 |---------|----------------|
-| `src/lib/socket.ts` | Singleton socket.io-client (`globalThis.__socket` sobrevive HMR) |
+| `src/lib/socket.ts` | Singleton socket.io-client (`globalThis.__socket` sobrevive HMR) — conecta a `window.location.origin`, proxeado al backend |
 | `src/hooks/useWebRTC.ts` | Lógica WebRTC completa: media, PCs, señalización, cámara, screen share |
 | `src/hooks/useChat.ts` | Mensajes de chat vía Socket.io |
 | `src/components/VideoTile.tsx` | `<video>` siempre en DOM, visibilidad por CSS (`invisible`) |
@@ -78,7 +74,7 @@ NEXT_PUBLIC_BACKEND_URL=https://192.168.1.14:3001
 
 | Archivo | Responsabilidad |
 |---------|----------------|
-| `src/index.ts` | Servidor Express + Socket.io (HTTP o HTTPS según env) |
+| `src/index.ts` | Servidor Express + Socket.io (HTTP plano detrás del proxy de Next.js) |
 | `src/rooms.ts` | `RoomManager` — dos Maps para lookup O(1) en ambas direcciones |
 | `src/handlers/roomHandler.ts` | `join-room`, `leave-room`, `disconnect` |
 | `src/handlers/signalingHandler.ts` | Relay puro de `offer`, `answer`, `ice-candidate` |
@@ -113,3 +109,4 @@ NEXT_PUBLIC_BACKEND_URL=https://192.168.1.14:3001
 3. **React Strict Mode** en desarrollo ejecuta los efectos dos veces — el cleanup desconecta el socket y el segundo mount lo reconecta limpiamente.
 4. **`videoSenders` ref** — se pobla en `createPeerConnection`. Si un peer se une con la cámara apagada, se crea un transceiver vacío para que `replaceTrack` funcione al reactivar.
 5. **`stopScreenShare` con cámara apagada** — verifica `cameraTrackRef.current?.readyState === "live"` antes de restaurar; si la cámara estaba apagada, restaura `null`.
+6. **Trailing slash en el proxy de socket.io** — Next.js redirige `/socket.io/` → `/socket.io` (308) antes de evaluar los rewrites, y engine.io por defecto solo atiende el path CON slash. Por eso `next.config.ts` usa `skipTrailingSlashRedirect: true` y **ambos lados** (cliente `io()` y servidor `new Server()`) llevan `addTrailingSlash: false`. Si se quita en uno solo, el handshake devuelve `404 Cannot GET /socket.io` y nadie se conecta a la sala.

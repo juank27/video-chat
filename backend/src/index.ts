@@ -31,6 +31,9 @@ const httpServer = useHttps
 const io = new Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>(
   httpServer,
   {
+    // The Next.js rewrite proxies /socket.io without the trailing slash that
+    // engine.io expects by default — accept the slash-less path instead.
+    addTrailingSlash: false,
     cors: {
       origin: FRONTEND_URL,
       methods: ["GET", "POST"],

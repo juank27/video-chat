@@ -43,10 +43,9 @@ FRONTEND_URL=http://localhost:3000
 NODE_ENV=development
 ```
 
-**`frontend/.env.local`**
-```
-NEXT_PUBLIC_BACKEND_URL=http://localhost:3001
-```
+> El frontend no necesita variables de entorno: el cliente de socket.io conecta al
+> mismo origen de la página y Next.js proxea `/socket.io` hacia `http://localhost:3001`
+> (rewrite en `frontend/next.config.ts`).
 
 ### 2. Instalar dependencias
 
@@ -99,22 +98,19 @@ mkcert -key-file certs/key.pem -cert-file certs/cert.pem <tu-ip-local> localhost
 **`backend/.env`**
 ```
 FRONTEND_URL=https://<tu-ip-local>:3000
-SSL_CERT_FILE=../certs/cert.pem
-SSL_KEY_FILE=../certs/key.pem
 ```
 
-**`frontend/.env.local`**
-```
-NEXT_PUBLIC_BACKEND_URL=https://<tu-ip-local>:3001
-```
+El backend sigue corriendo en HTTP plano: solo el frontend termina TLS, y todo el
+tráfico de señalización pasa por el proxy `/socket.io` de Next.js. El browser solo
+necesita confiar en el certificado del frontend.
 
 ### 4. Levantar con HTTPS
 
 ```bash
-# Backend (detecta los certs automáticamente)
+# Backend (HTTP en 3001, detrás del proxy)
 cd backend && npm run dev
 
-# Frontend
+# Frontend (HTTPS con los certs de ../certs/)
 cd frontend && npm run dev
 ```
 
