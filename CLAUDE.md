@@ -87,7 +87,8 @@ NODE_ENV=development
 - Todos los componentes, hooks y `lib/socket.ts` requieren `"use client"` (usan APIs del browser)
 - `srcObject` de `<video>` **siempre** se asigna en `useEffect([stream])`, nunca como atributo JSX
 - `videoSenders` ref almacena el `RTCRtpSender` de video por peer — permite `replaceTrack` aunque el track sea `null` (cámara apagada)
-- Al crear una `RTCPeerConnection` sin track de video activo, se usa `pc.addTransceiver("video", { direction: "sendrecv" })` para que el m-line exista y `replaceTrack` funcione después
+- Al crear una `RTCPeerConnection` sin track de video activo, **solo el ofertante** usa `pc.addTransceiver("video", { direction: "sendrecv" })` para que el m-line exista. El respondedor NO pre-crea transceiver de video: por JSEP solo los creados con `addTrack` se asocian a m-lines entrantes, así que uno pre-creado quedaría huérfano (su sender nunca transmite y el m-line se negocia `recvonly`). En su lugar, `handleOffer` adopta el transceiver que crea la oferta remota tras `setRemoteDescription`, lo fuerza a `sendrecv` y registra su sender en `videoSenders`
+- El stream remoto de cada peer es un `MediaStream` sintético acumulado desde `ontrack` (`remoteStreams` ref) — no usar `event.streams[0]`: las ofertas con transceiver sin track no llevan msid y llega vacío
 - `socket.once("connect", onJoin)` — `join-room` se emite exactamente una vez por conexión
 - El socket singleton puede estar ya conectado al navegar entre salas → verificar `socket.connected` antes de llamar `socket.connect()`
 

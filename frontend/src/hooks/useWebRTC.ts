@@ -24,6 +24,10 @@ export function useWebRTC(roomId: string, displayName: string): WebRTCState {
   const peerConnections = useRef<Map<string, RTCPeerConnection>>(new Map());
   // Stores video sender per peer so replaceTrack works even when track is null.
   const videoSenders = useRef<Map<string, RTCRtpSender>>(new Map());
+  // One synthetic MediaStream per peer, built from ontrack events. We can't use
+  // event.streams[0]: offers created with a track-less transceiver carry no msid,
+  // so streams[] arrives empty and the tile would never get anything to render.
+  const remoteStreams = useRef<Map<string, MediaStream>>(new Map());
   const localStreamRef = useRef<MediaStream | null>(null);
   const cameraTrackRef = useRef<MediaStreamTrack | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
@@ -59,29 +63,41 @@ export function useWebRTC(roomId: string, displayName: string): WebRTCState {
     }
     pendingCandidates.current.delete(peerId);
     videoSenders.current.delete(peerId);
+    remoteStreams.current.delete(peerId);
   }, []);
 
   const createPeerConnection = useCallback(
-    (peerId: string): RTCPeerConnection => {
+    (peerId: string, isOfferer: boolean): RTCPeerConnection => {
       const pc = new RTCPeerConnection(RTC_CONFIG);
 
-      // Always create a video sender so replaceTrack works after camera toggle.
+      // Always end up with a video sender so replaceTrack works after camera toggle.
       const videoTrack = localStreamRef.current?.getVideoTracks()[0];
       if (videoTrack && localStreamRef.current) {
         const sender = pc.addTrack(videoTrack, localStreamRef.current);
         videoSenders.current.set(peerId, sender);
-      } else {
-        // Camera is off — use a transceiver with no track so the m-line still exists.
+      } else if (isOfferer) {
+        // Camera off — a track-less transceiver so the m-line exists in our offer.
         const transceiver = pc.addTransceiver("video", { direction: "sendrecv" });
         videoSenders.current.set(peerId, transceiver.sender);
       }
+      // Answerer with camera off adds NOTHING here: per JSEP only addTrack-created
+      // transceivers get associated with incoming m-lines, so a pre-created one
+      // would stay orphaned (its sender never transmits) and the negotiated m-line
+      // would end up recvonly. The sender is adopted in handleOffer instead, from
+      // the transceiver the remote offer creates.
 
       localStreamRef.current?.getAudioTracks().forEach((track) => {
         pc.addTrack(track, localStreamRef.current!);
       });
 
       pc.ontrack = (event) => {
-        const remoteStream = event.streams[0];
+        let stream = remoteStreams.current.get(peerId);
+        if (!stream) {
+          stream = new MediaStream();
+          remoteStreams.current.set(peerId, stream);
+        }
+        stream.addTrack(event.track);
+        const remoteStream = stream;
         setPeers((prev) =>
           prev.map((p) => (p.peerId === peerId ? { ...p, stream: remoteStream } : p)),
         );
@@ -138,7 +154,7 @@ export function useWebRTC(roomId: string, displayName: string): WebRTCState {
       console.log("[WebRTC] existing peers:", payload.peers);
       for (const peer of payload.peers) {
         addPeer(peer.socketId, peer.displayName);
-        const pc = createPeerConnection(peer.socketId);
+        const pc = createPeerConnection(peer.socketId, true);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         socket.emit("offer", { targetSocketId: peer.socketId, offer });
@@ -149,7 +165,7 @@ export function useWebRTC(roomId: string, displayName: string): WebRTCState {
       console.log("[WebRTC] user joined:", payload.socketId);
       addPeer(payload.socketId, payload.displayName);
       if (!peerConnections.current.has(payload.socketId)) {
-        createPeerConnection(payload.socketId);
+        createPeerConnection(payload.socketId, false);
       }
       // Re-broadcast our state so the newcomer sees mic/camera badges correctly.
       emitMediaState();
@@ -161,9 +177,19 @@ export function useWebRTC(roomId: string, displayName: string): WebRTCState {
       let pc = peerConnections.current.get(fromSocketId);
       if (!pc) {
         addPeer(fromSocketId);
-        pc = createPeerConnection(fromSocketId);
+        pc = createPeerConnection(fromSocketId, false);
       }
       await pc.setRemoteDescription(new RTCSessionDescription(offer));
+      // Adopt the video transceiver the remote offer created (or associated) as
+      // our sender for this peer, and force sendrecv so the answered m-line lets
+      // us transmit when the camera turns on later — all without renegotiation.
+      const videoTransceiver = pc
+        .getTransceivers()
+        .find((t) => t.receiver.track.kind === "video");
+      if (videoTransceiver) {
+        videoTransceiver.direction = "sendrecv";
+        videoSenders.current.set(fromSocketId, videoTransceiver.sender);
+      }
       await drainCandidates(fromSocketId, pc);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
@@ -269,6 +295,7 @@ export function useWebRTC(roomId: string, displayName: string): WebRTCState {
       peerConnections.current.clear();
       videoSenders.current.clear();
       pendingCandidates.current.clear();
+      remoteStreams.current.clear();
 
       socket.disconnect();
     };
@@ -368,6 +395,7 @@ export function useWebRTC(roomId: string, displayName: string): WebRTCState {
     peerConnections.current.clear();
     videoSenders.current.clear();
     pendingCandidates.current.clear();
+    remoteStreams.current.clear();
     socket.emit("leave-room");
     socket.disconnect();
     setPeers([]);
